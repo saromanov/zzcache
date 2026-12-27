@@ -73,6 +73,31 @@ With the radix store (keeps keys in a prefix tree):
 c, err := zzcache.New(512, "radix")
 ```
 
+### Typed values
+
+Wrap an existing cache with `NewTyped`. Pass `nil` for JSON or supply a
+`Codec[T]` with `Encode(T) ([]byte, error)` and `Decode([]byte) (T, error)`.
+
+```go
+type User struct{ Name string }
+users := zzcache.NewTyped[User](c, nil)
+key := []byte("user:1")
+if err := users.Set(key, User{Name: "Sam"}, time.Minute); err != nil {
+	panic(err)
+}
+user, err := users.Get(key)
+if err != nil {
+	panic(err)
+}
+fmt.Println(user.Name) // Sam
+```
+
+The wrapper shares the original keys, TTLs and deletions. Encoding errors
+leave the previous entry intact. On decode failure, `Get` returns the zero
+value and an error that matches `zzcache.ErrCorrupted` and wraps the codec
+error. Compare JSON with pre-encoded bytes using
+`go test -run '^$' -bench BenchmarkTypedRoundTrip -benchmem`.
+
 ## API
 
 | Method | Description |

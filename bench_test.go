@@ -1,6 +1,7 @@
 package zzcache
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"testing"
@@ -107,4 +108,40 @@ func BenchmarkDelete(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func BenchmarkTypedRoundTrip(b *testing.B) {
+	key := []byte("user")
+	user := typedUser{"Sam", 23}
+	data, err := json.Marshal(user)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("raw", func(b *testing.B) {
+		c, _ := New(512, "")
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := c.Set(key, data, 0); err != nil {
+				b.Fatal(err)
+			}
+			if _, err := c.Get(key); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("JSON", func(b *testing.B) {
+		raw, _ := New(512, "")
+		c := NewTyped[typedUser](raw, nil)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := c.Set(key, user, 0); err != nil {
+				b.Fatal(err)
+			}
+			if _, err := c.Get(key); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
