@@ -16,6 +16,7 @@ entries are evicted on read and optionally by a background janitor.
 - Sharded: per-shard locks and per-shard store instances
 - Per-entry TTL, zero duration means no expiration
 - Expired entry eviction on read + optional background janitor
+- Optional capacity limit (`MaxEntries`) with per-shard LRU or LFU eviction
 - Pluggable stores: default Go map, `radix` (prefix-friendly tree), custom via the `Store` interface
 - Sentinel errors (`ErrNotFound`, `ErrExpired`, ...) for `errors.Is`
 - `Count`, `Keys`, `KeysPrefix`, `Flush`, `Stats` (hits/misses)
@@ -73,6 +74,19 @@ With the radix store (keeps keys in a prefix tree):
 c, err := zzcache.New(512, "radix")
 ```
 
+### Bounded capacity and eviction
+
+Use `NewWithOptions` to bound the number of stored entries with per-shard LRU
+or LFU eviction. When `MaxEntries` is 0 (the default), the cache is unbounded.
+
+```go
+c, err := zzcache.NewWithOptions(zzcache.Options{
+	Shards:         64,
+	MaxEntries:     10000,
+	EvictionPolicy: zzcache.EvictionLRU, // or zzcache.EvictionLFU
+})
+```
+
 ### Typed values
 
 Wrap an existing cache with `NewTyped`. Pass `nil` for JSON or supply a
@@ -102,7 +116,8 @@ error. Compare JSON with pre-encoded bytes using
 
 | Method | Description |
 | --- | --- |
-| `New(size uint32, storeType string) (*Cache, error)` | Create a cache with `size` shards; store type `""` (map) or `"radix"` |
+| `New(size uint32, storeType string) (*Cache, error)` | Create an unbounded cache with `size` shards; store type `""` (map) or `"radix"` |
+| `NewWithOptions(opts Options) (*Cache, error)` | Create a cache with shard count, store type, `MaxEntries`, and `EvictionPolicy` (`EvictionLRU` / `EvictionLFU`) |
 | `Set(key, value []byte, d time.Duration) error` | Insert an entry; `d == 0` means no expiration |
 | `Get(key []byte) ([]byte, error)` | Fetch an entry; `ErrNotFound` / `ErrExpired` |
 | `Delete(key []byte) error` | Remove an entry; deleting a missing key is not an error |
@@ -110,7 +125,7 @@ error. Compare JSON with pre-encoded bytes using
 | `Keys() [][]byte` | Stored keys (order not defined) |
 | `KeysPrefix(prefix []byte) [][]byte` | Stored keys starting with a byte prefix, in any order |
 | `Flush()` | Remove all entries |
-| `Stats() Stats` | Accumulated `Hits` / `Misses` |
+| `Stats() Stats` | Accumulated `Hits` / `Misses` / `Evictions` |
 | `StartCleanup(interval time.Duration) (stop func())` | Start a background janitor evicting expired entries |
 
 Values are copied on `Set` and on `Get`: mutating a slice after `Set` or after

@@ -25,8 +25,9 @@ type PrefixingStore interface {
 
 // Stats provides the accumulated cache statistics.
 type Stats struct {
-	Hits   uint64
-	Misses uint64
+	Hits      uint64
+	Misses    uint64
+	Evictions uint64
 }
 
 // Count returns the number of stored entries, including expired
@@ -78,7 +79,7 @@ func (c *Cache) Flush() {
 	}
 }
 
-// Stats returns the accumulated hits and misses.
+// Stats returns the accumulated hits, misses, and capacity evictions.
 func (c *Cache) Stats() Stats {
 	if c == nil {
 		return Stats{}
@@ -87,6 +88,7 @@ func (c *Cache) Stats() Stats {
 	for _, s := range c.shards {
 		st.Hits += s.hits()
 		st.Misses += s.misses()
+		st.Evictions += s.evictions()
 	}
 	return st
 }
@@ -174,6 +176,9 @@ func (s *shard) flush() {
 	for _, key := range keys {
 		s.mu.Lock()
 		_ = s.store.Delete(key)
+		if s.evictor != nil {
+			s.evictor.remove(key)
+		}
 		s.mu.Unlock()
 	}
 }
@@ -199,6 +204,9 @@ func (s *shard) cleanupExpired() int {
 	for _, key := range expired {
 		s.mu.Lock()
 		_ = s.store.Delete(key)
+		if s.evictor != nil {
+			s.evictor.remove(key)
+		}
 		s.mu.Unlock()
 	}
 	return len(expired)
@@ -210,4 +218,8 @@ func (s *shard) hits() uint64 {
 
 func (s *shard) misses() uint64 {
 	return atomic.LoadUint64(&s.missCount)
+}
+
+func (s *shard) evictions() uint64 {
+	return atomic.LoadUint64(&s.evictionCount)
 }
