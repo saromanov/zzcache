@@ -145,3 +145,84 @@ func BenchmarkTypedRoundTrip(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkEvictionLRUHotSet(b *testing.B) {
+	benchmarkEvictionHotSet(b, EvictionLRU)
+}
+
+func BenchmarkEvictionLFUHotSet(b *testing.B) {
+	benchmarkEvictionHotSet(b, EvictionLFU)
+}
+
+func benchmarkEvictionHotSet(b *testing.B, policy EvictionPolicy) {
+	const (
+		shards     = 64
+		maxEntries = 1024
+		keySpace   = 4096 // 4x capacity so eviction runs continuously
+		hotKeys    = 256
+	)
+	c, err := NewWithOptions(Options{
+		Shards:         shards,
+		MaxEntries:     maxEntries,
+		EvictionPolicy: policy,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	val := benchValue()
+	keys := make([][]byte, keySpace)
+	for i := 0; i < keySpace; i++ {
+		keys[i] = []byte("evict-" + strconv.Itoa(i))
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		// 75% hot-set reads, 25% writes across the larger key space.
+		if i%4 == 0 {
+			if err := c.Set(keys[i%keySpace], val, time.Hour); err != nil {
+				b.Fatal(err)
+			}
+		} else {
+			_, _ = c.Get(keys[i%hotKeys])
+		}
+	}
+}
+
+func BenchmarkEvictionLRUParallel(b *testing.B) {
+	benchmarkEvictionParallel(b, EvictionLRU)
+}
+
+func BenchmarkEvictionLFUParallel(b *testing.B) {
+	benchmarkEvictionParallel(b, EvictionLFU)
+}
+
+func benchmarkEvictionParallel(b *testing.B, policy EvictionPolicy) {
+	const (
+		shards     = 64
+		maxEntries = 2048
+		keySpace   = 8192
+	)
+	c, err := NewWithOptions(Options{
+		Shards:         shards,
+		MaxEntries:     maxEntries,
+		EvictionPolicy: policy,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	val := benchValue()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		i := 0
+		for pb.Next() {
+			key := []byte("pev-" + strconv.Itoa(i%keySpace))
+			if i%2 == 0 {
+				if err := c.Set(key, val, time.Hour); err != nil {
+					b.Fatal(err)
+				}
+			} else {
+				_, _ = c.Get(key)
+			}
+			i++
+		}
+	})
+}
