@@ -17,12 +17,13 @@ const ttlHeaderSize = 8
 // Each shard has its own lock, so operations on different shards
 // do not contend with each other.
 type shard struct {
-	mu         sync.RWMutex
-	store      Store
-	lru        *lruPolicy
-	hitCount   uint64
-	missCount  uint64
-	evictCount uint64
+	mu          sync.RWMutex
+	store       Store
+	lru         *lruPolicy
+	hitCount    uint64
+	missCount   uint64
+	evictCount  uint64
+	expireCount atomic.Uint64
 }
 
 // newShard creates a new shard. A maxEntries value > 0 enables per-shard LRU eviction.
@@ -102,7 +103,7 @@ func (s *shard) get(key []byte) ([]byte, error) {
 		if cur, getErr := s.store.Get(k); getErr == nil && len(cur) >= ttlHeaderSize {
 			curTTL := int64(binary.BigEndian.Uint64(cur[:ttlHeaderSize]))
 			if curTTL != 0 && time.Now().UTC().UnixNano() > curTTL {
-				_ = s.store.Delete(k)
+				s.removeExpired(k)
 			}
 		}
 		s.mu.Unlock()
@@ -135,8 +136,7 @@ func (s *shard) getBounded(k string) ([]byte, error) {
 	ttl := int64(binary.BigEndian.Uint64(buf[:ttlHeaderSize]))
 	if ttl != 0 && time.Now().UTC().UnixNano() > ttl {
 		atomic.AddUint64(&s.missCount, 1)
-		_ = s.store.Delete(k)
-		s.lru.remove(k)
+		s.removeExpired(k)
 		return nil, ErrExpired
 	}
 
@@ -146,6 +146,18 @@ func (s *shard) getBounded(k string) ([]byte, error) {
 	copy(out, value)
 	atomic.AddUint64(&s.hitCount, 1)
 	return out, nil
+}
+
+// removeExpired is called under the write lock after checking the current TTL.
+func (s *shard) removeExpired(key string) bool {
+	if err := s.store.Delete(key); err != nil {
+		return false
+	}
+	if s.lru != nil {
+		s.lru.remove(key)
+	}
+	s.expireCount.Add(1)
+	return true
 }
 
 func (s *shard) del(key []byte) error {

@@ -93,6 +93,20 @@ func (c *Cache) Stats() Stats {
 	return st
 }
 
+// Expirations returns the number of entries removed by Get or background
+// cleanup because their TTL elapsed. Entries still awaiting removal, manual
+// deletions and capacity evictions do not count.
+func (c *Cache) Expirations() uint64 {
+	if c == nil {
+		return 0
+	}
+	var n uint64
+	for _, s := range c.shards {
+		n += s.expireCount.Load()
+	}
+	return n
+}
+
 // StartCleanup starts a background goroutine that periodically
 // evicts expired entries. Returns a stop function that terminates
 // the goroutine. Calling it more than once is not supported.
@@ -204,11 +218,7 @@ func (s *shard) cleanupExpired() int {
 		s.mu.Lock()
 		if cur, err := s.store.Get(key); err == nil && len(cur) >= ttlHeaderSize {
 			ttl := int64(binary.BigEndian.Uint64(cur[:ttlHeaderSize]))
-			if ttl != 0 && time.Now().UTC().UnixNano() > ttl {
-				_ = s.store.Delete(key)
-				if s.lru != nil {
-					s.lru.remove(key)
-				}
+			if ttl != 0 && time.Now().UTC().UnixNano() > ttl && s.removeExpired(key) {
 				removed++
 			}
 		}

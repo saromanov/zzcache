@@ -133,6 +133,7 @@ func TestStartCleanup(t *testing.T) {
 	defer stop()
 	time.Sleep(60 * time.Millisecond)
 	assert.Equal(t, 0, c.Count())
+	assert.Equal(t, uint64(1), c.Expirations())
 	_, err = c.Get([]byte("gone"))
 	assert.True(t, errors.Is(err, ErrNotFound))
 }
@@ -153,6 +154,7 @@ func TestAPIOnNilCache(t *testing.T) {
 	assert.Nil(t, c.KeysPrefix([]byte("prefix")))
 	assert.NotPanics(t, func() { c.Flush() })
 	assert.Equal(t, Stats{}, c.Stats())
+	assert.Zero(t, c.Expirations())
 	assert.NotPanics(t, func() {
 		stop := c.StartCleanup(time.Millisecond)
 		stop()

@@ -22,7 +22,7 @@ janitor.
 - Expired entry eviction on read + optional background janitor
 - Pluggable stores: default Go map, `radix` (prefix-friendly tree), custom via the `Store` interface
 - Sentinel errors (`ErrNotFound`, `ErrExpired`, ...) for `errors.Is`
-- `Count`, `Keys`, `KeysPrefix`, `Flush`, `Stats` (hits/misses/evictions)
+- `Count`, `Keys`, `KeysPrefix`, `Flush`, `Stats` (hits/misses/evictions), `Expirations`
 - Race-detector clean; no external runtime dependencies except `go-radix`
 
 ## Installation
@@ -157,6 +157,7 @@ error. Compare JSON with pre-encoded bytes using
 | `KeysPrefix(prefix []byte) [][]byte` | Stored keys starting with a byte prefix, in any order |
 | `Flush()` | Remove all entries |
 | `Stats() Stats` | Accumulated `Hits` / `Misses` / `Evictions` |
+| `Expirations() uint64` | Entries removed by reads or background cleanup because their TTL elapsed, excluding capacity evictions and manual deletions |
 | `StartCleanup(interval time.Duration) (stop func())` | Start a background janitor evicting expired entries |
 
 Values are copied on `Set` and on `Get`: mutating a slice after `Set` or after
