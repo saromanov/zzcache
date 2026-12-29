@@ -29,6 +29,14 @@ type Options struct {
 	// Hasher selects the hash function used to map keys to shards.
 	// When nil, CRC32 is used by default.
 	Hasher Hasher
+	// TrackLatency enables recording of Get and Set latencies in a
+	// fixed-size ring buffer per shard, summarized as percentiles by Stats.
+	// It is disabled by default: each sampled operation reads the clock.
+	TrackLatency bool
+	// LatencySampleEvery records every Nth Get and every Nth Set when
+	// TrackLatency is enabled. Zero and one record every operation.
+	// Operations that are not selected do not read the clock at all.
+	LatencySampleEvery uint64
 }
 
 type lruNode struct {

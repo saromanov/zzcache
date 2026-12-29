@@ -40,4 +40,11 @@
 //
 //	stop := c.StartCleanup(time.Minute)
 //	defer stop()
+//
+// Stats reports hits, misses, capacity evictions, deletes, expirations and
+// the current number of entries. With Options.TrackLatency set, GetLatency
+// and SetLatency also summarize the recent Get and Set latencies as
+// nearest-rank percentiles; Options.LatencySampleEvery > 1 times only one
+// operation out of every N. The subpackage
+// github.com/saromanov/zzcache/prometheus exposes Stats as Prometheus metrics.
 package zzcache

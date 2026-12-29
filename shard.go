@@ -23,7 +23,12 @@ type shard struct {
 	hitCount    uint64
 	missCount   uint64
 	evictCount  uint64
+	deleteCount uint64
 	expireCount atomic.Uint64
+	entryCount  atomic.Int64
+	// getLatency and setLatency are nil unless Options.TrackLatency is set.
+	getLatency *latencyRing
+	setLatency *latencyRing
 }
 
 // newShard creates a new shard. A maxEntries value > 0 enables per-shard LRU eviction.
@@ -39,6 +44,10 @@ func newShard(s Store, maxEntries int) *shard {
 
 // set provides inserting of the data
 func (s *shard) set(key, value []byte, d time.Duration) error {
+	if s.setLatency.enabled() {
+		start := time.Now()
+		defer func() { s.setLatency.record(time.Since(start)) }()
+	}
 	if len(key) > maxKeySize {
 		return ErrKeyTooLarge
 	}
@@ -58,24 +67,34 @@ func (s *shard) set(key, value []byte, d time.Duration) error {
 	k := string(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.lru == nil {
-		return s.store.Set(k, buf)
-	}
-
-	existed := s.lru.contains(k)
+	_, getErr := s.store.Get(k)
+	existed := getErr == nil
 	if err := s.store.Set(k, buf); err != nil {
 		return err
 	}
-	if existed {
+	if !existed {
+		s.entryCount.Add(1)
+	}
+	if s.lru == nil {
+		return nil
+	}
+
+	if s.lru.contains(k) {
 		s.lru.touch(k)
 	} else if evicted, ok := s.lru.add(k); ok {
-		_ = s.store.Delete(evicted)
+		if err := s.store.Delete(evicted); err == nil {
+			s.entryCount.Add(-1)
+		}
 		atomic.AddUint64(&s.evictCount, 1)
 	}
 	return nil
 }
 
 func (s *shard) get(key []byte) ([]byte, error) {
+	if s.getLatency.enabled() {
+		start := time.Now()
+		defer func() { s.getLatency.record(time.Since(start)) }()
+	}
 	k := string(key)
 	if s.lru != nil {
 		return s.getBounded(k)
@@ -157,6 +176,7 @@ func (s *shard) removeExpired(key string) bool {
 		s.lru.remove(key)
 	}
 	s.expireCount.Add(1)
+	s.entryCount.Add(-1)
 	return true
 }
 
@@ -164,9 +184,17 @@ func (s *shard) del(key []byte) error {
 	k := string(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, getErr := s.store.Get(k)
+	existed := getErr == nil
 	err := s.store.Delete(k)
-	if err == nil && s.lru != nil {
-		s.lru.remove(k)
+	if err == nil {
+		atomic.AddUint64(&s.deleteCount, 1)
+		if existed {
+			s.entryCount.Add(-1)
+		}
+		if s.lru != nil {
+			s.lru.remove(k)
+		}
 	}
 	return err
 }

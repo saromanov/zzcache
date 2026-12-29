@@ -25,9 +25,26 @@ type PrefixingStore interface {
 
 // Stats provides the accumulated cache statistics.
 type Stats struct {
-	Hits      uint64
-	Misses    uint64
+	// Hits is the number of Get calls that returned a stored value.
+	Hits uint64
+	// Misses is the number of Get calls that found no live value.
+	Misses uint64
+	// Evictions is the number of entries evicted to stay within MaxEntries.
 	Evictions uint64
+	// Deletes is the number of Delete calls that returned no error.
+	// A call for a missing key counts, because deleting a missing key
+	// is not an error.
+	Deletes uint64
+	// Expirations is the number of entries evicted because their TTL elapsed,
+	// either on read or by the background janitor.
+	Expirations uint64
+	// Entries is the number of stored entries at the time of the call;
+	// the same value as Count().
+	Entries int
+	// GetLatency and SetLatency summarize sampled operation latencies.
+	// They are zero unless Options.TrackLatency is set.
+	GetLatency LatencyStats
+	SetLatency LatencyStats
 }
 
 // Count returns the number of stored entries, including expired
@@ -79,17 +96,27 @@ func (c *Cache) Flush() {
 	}
 }
 
-// Stats returns the accumulated hits, misses, and capacity evictions.
+// Stats returns a snapshot of the cache statistics: accumulated hits, misses,
+// capacity evictions, deletes and expirations, the current entry count, and
+// latency percentiles when Options.TrackLatency is enabled.
 func (c *Cache) Stats() Stats {
 	if c == nil {
 		return Stats{}
 	}
 	var st Stats
+	var getSamples, setSamples []uint64
 	for _, s := range c.shards {
 		st.Hits += s.hits()
 		st.Misses += s.misses()
 		st.Evictions += s.evictions()
+		st.Deletes += s.deletes()
+		st.Entries += s.count()
+		getSamples = append(getSamples, s.getLatency.snapshot()...)
+		setSamples = append(setSamples, s.setLatency.snapshot()...)
 	}
+	st.Expirations = c.Expirations()
+	st.GetLatency = summarizeLatency(getSamples)
+	st.SetLatency = summarizeLatency(setSamples)
 	return st
 }
 
@@ -134,18 +161,10 @@ func (c *Cache) cleanup() {
 }
 
 func (s *shard) count() int {
-	rs, ok := s.store.(RangingStore)
-	if !ok {
+	if _, ok := s.store.(RangingStore); !ok {
 		return 0
 	}
-	n := 0
-	s.mu.RLock()
-	rs.Range(func(key string, value []byte) bool {
-		n++
-		return true
-	})
-	s.mu.RUnlock()
-	return n
+	return int(s.entryCount.Load())
 }
 
 func (s *shard) keys(prefix string) [][]byte {
@@ -187,9 +206,13 @@ func (s *shard) flush() {
 		keys = append(keys, key)
 		return true
 	})
+	remaining := 0
 	for _, key := range keys {
-		_ = s.store.Delete(key)
+		if err := s.store.Delete(key); err != nil {
+			remaining++
+		}
 	}
+	s.entryCount.Store(int64(remaining))
 	if s.lru != nil {
 		s.lru.clear()
 	}
@@ -237,4 +260,8 @@ func (s *shard) misses() uint64 {
 
 func (s *shard) evictions() uint64 {
 	return atomic.LoadUint64(&s.evictCount)
+}
+
+func (s *shard) deletes() uint64 {
+	return atomic.LoadUint64(&s.deleteCount)
 }

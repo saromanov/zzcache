@@ -81,7 +81,12 @@ func NewWithOptions(opts Options) (*Cache, error) {
 		if int(i) < rem {
 			capacity++
 		}
-		shards[i] = newShard(storeFunc(), capacity)
+		sh := newShard(storeFunc(), capacity)
+		if opts.TrackLatency {
+			sh.getLatency = newLatencyRing(opts.LatencySampleEvery)
+			sh.setLatency = newLatencyRing(opts.LatencySampleEvery)
+		}
+		shards[i] = sh
 	}
 
 	return &Cache{

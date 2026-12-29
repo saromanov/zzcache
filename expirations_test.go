@@ -41,7 +41,7 @@ func TestExpirations(t *testing.T) {
 				c.cleanup()
 				c.cleanup()
 				assert.Equal(t, uint64(2), c.Expirations())
-				assert.Equal(t, Stats{Misses: 2}, c.Stats())
+				assert.Equal(t, Stats{Misses: 2, Expirations: 2}, c.Stats())
 
 				setExpired(t, c, "refresh")
 				for _, key := range []string{"refresh", "live", "new"} {

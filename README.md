@@ -22,8 +22,9 @@ janitor.
 - Expired entry eviction on read + optional background janitor
 - Pluggable stores: default Go map, `radix` (prefix-friendly tree), custom via the `Store` interface
 - Sentinel errors (`ErrNotFound`, `ErrExpired`, ...) for `errors.Is`
-- `Count`, `Keys`, `KeysPrefix`, `Flush`, `Stats` (hits/misses/evictions), `Expirations`
-- Race-detector clean; no external runtime dependencies except `go-radix`
+- `Count`, `Keys`, `KeysPrefix`, `Flush`, `Stats` (hits/misses/evictions/deletes/expirations/entries, optional latency percentiles), `Expirations`
+- Optional Prometheus exporter in the `prometheus` subpackage
+- Race-detector clean; the core package depends only on `go-radix` (the `prometheus` subpackage adds the Prometheus client)
 
 ## Installation
 
@@ -118,6 +119,62 @@ if err != nil {
 Compare `CRC32` and `MapHash` directly with
 `go test -run '^$' -bench 'BenchmarkHasher' -benchmem`.
 
+### Stats
+
+`Stats()` returns a snapshot of the cache counters and state:
+
+| Field | Meaning |
+| --- | --- |
+| `Hits` | `Get` calls that returned a stored value |
+| `Misses` | `Get` calls that found no live value |
+| `Evictions` | entries evicted to stay within `MaxEntries` |
+| `Deletes` | `Delete` calls that returned no error |
+| `Expirations` | entries evicted because their TTL elapsed (on read or by the janitor) |
+| `Entries` | current number of stored entries (same as `Count()`) |
+| `GetLatency`, `SetLatency` | sampled latency percentiles, zero unless `TrackLatency` is set |
+
+Latency tracking is opt-in. With `Options.TrackLatency` set, every shard keeps
+a fixed-size ring of its 128 most recent `Get` and `Set` latencies, and `Stats`
+reports nearest-rank `P50`, `P95` and `P99` (`LatencyStats`) over the pooled
+samples. Set `Options.LatencySampleEvery` to N to time only every Nth `Get` and
+every Nth `Set`; the other operations do not read the clock at all.
+
+```go
+c, err := zzcache.NewWithOptions(zzcache.Options{
+	Shards:             64,
+	TrackLatency:       true,
+	LatencySampleEvery: 16,
+})
+if err != nil {
+	panic(err)
+}
+// ... use the cache ...
+st := c.Stats()
+fmt.Println(st.Entries, st.GetLatency.P99, st.SetLatency.P99)
+```
+
+### Prometheus
+
+The `prometheus` subpackage exposes `Stats` as Prometheus metrics while the
+core `zzcache` package stays free of the client dependency:
+
+```go
+import (
+	"github.com/prometheus/client_golang/prometheus"
+	zzprom "github.com/saromanov/zzcache/prometheus"
+)
+
+prometheus.MustRegister(zzprom.NewCollector(c))
+```
+
+Metrics: the counters `zzcache_hits_total`, `zzcache_misses_total`,
+`zzcache_evictions_total`, `zzcache_deletes_total`, `zzcache_expirations_total`,
+the gauge `zzcache_entries`, and, when latency tracking is enabled and samples
+exist, the gauges `zzcache_get_latency_seconds` and
+`zzcache_set_latency_seconds` with a `quantile` label of `0.5`, `0.95` or `0.99`.
+Every scrape reads a fresh `Stats` snapshot. To tell several caches apart on one
+registry, wrap the registerer with `prometheus.WrapRegistererWith`.
+
 ### Typed values
 
 Wrap an existing cache with `NewTyped`. Pass `nil` for JSON or supply a
@@ -148,7 +205,7 @@ error. Compare JSON with pre-encoded bytes using
 | Method | Description |
 | --- | --- |
 | `New(size uint32, storeType string) (*Cache, error)` | Create a cache with `size` shards; store type `""` (map) or `"radix"` |
-| `NewWithOptions(opts Options) (*Cache, error)` | Create a cache with optional `MaxEntries` (`0` disables eviction), `EvictionPolicy` (`EvictionDefault` selects `EvictionLRU`), and `Hasher` (`nil` selects `CRC32`) |
+| `NewWithOptions(opts Options) (*Cache, error)` | Create a cache with optional `MaxEntries` (`0` disables eviction), `EvictionPolicy` (`EvictionDefault` selects `EvictionLRU`), `Hasher` (`nil` selects `CRC32`), `TrackLatency`, and `LatencySampleEvery` |
 | `Set(key, value []byte, d time.Duration) error` | Insert an entry; `d == 0` means no expiration |
 | `Get(key []byte) ([]byte, error)` | Fetch an entry; `ErrNotFound` / `ErrExpired` |
 | `Delete(key []byte) error` | Remove an entry; deleting a missing key is not an error |
@@ -156,7 +213,7 @@ error. Compare JSON with pre-encoded bytes using
 | `Keys() [][]byte` | Stored keys (order not defined) |
 | `KeysPrefix(prefix []byte) [][]byte` | Stored keys starting with a byte prefix, in any order |
 | `Flush()` | Remove all entries |
-| `Stats() Stats` | Accumulated `Hits` / `Misses` / `Evictions` |
+| `Stats() Stats` | Accumulated `Hits` / `Misses` / `Evictions` / `Deletes` / `Expirations`, current `Entries`, and optional `GetLatency` / `SetLatency` percentiles |
 | `Expirations() uint64` | Entries removed by reads or background cleanup because their TTL elapsed, excluding capacity evictions and manual deletions |
 | `StartCleanup(interval time.Duration) (stop func())` | Start a background janitor evicting expired entries |
 
