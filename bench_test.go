@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -284,4 +285,128 @@ func BenchmarkHotSetLRU(b *testing.B) {
 		})
 		reportEvictionsPerOp(b, c, before)
 	})
+}
+
+var benchHashSink uint32
+
+func BenchmarkHasher(b *testing.B) {
+	hashers := []struct {
+		name   string
+		hasher Hasher
+	}{
+		{"CRC32", new(CRC32)},
+		{"MapHash", NewMapHash()},
+	}
+	keySets := []struct {
+		name string
+		keys [][]byte
+	}{
+		{"16B", makeBenchKeys(1024, "key-0000000-")},
+		{"64B", makeBenchKeys(1024, "service:prod:us-east-1:cache:user:session:token:v2:00000000:")},
+		{"256B", makeBenchKeys(1024, strings.Repeat("k", 252))},
+	}
+
+	for _, ks := range keySets {
+		for _, hc := range hashers {
+			b.Run(ks.name+"/"+hc.name, func(b *testing.B) {
+				b.ReportAllocs()
+				var h uint32
+				n := len(ks.keys)
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					h = hc.hasher.Do(ks.keys[i%n])
+				}
+				benchHashSink = h
+			})
+		}
+	}
+}
+
+func makeBenchKeys(n int, prefix string) [][]byte {
+	keys := make([][]byte, n)
+	for i := 0; i < n; i++ {
+		keys[i] = []byte(prefix + strconv.Itoa(i))
+	}
+	return keys
+}
+
+func BenchmarkHasherCache(b *testing.B) {
+	hashers := []struct {
+		name string
+		make func() Hasher
+	}{
+		{"CRC32", func() Hasher { return new(CRC32) }},
+		{"MapHash", func() Hasher { return NewMapHash() }},
+	}
+	keys := makeBenchKeys(10000, "service:prod:us-east-1:cache:user:session:token:v2:")
+	val := benchValue()
+
+	for _, hc := range hashers {
+		b.Run("Set/"+hc.name, func(b *testing.B) {
+			c, err := NewWithOptions(Options{
+				Shards: 512,
+				Hasher: hc.make(),
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if err := c.Set(keys[i%len(keys)], val, time.Hour); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+
+		b.Run("Get/"+hc.name, func(b *testing.B) {
+			c, err := NewWithOptions(Options{
+				Shards: 512,
+				Hasher: hc.make(),
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+			for _, k := range keys {
+				if err := c.Set(k, val, time.Hour); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := c.Get(keys[i%len(keys)]); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+
+		b.Run("GetParallel/"+hc.name, func(b *testing.B) {
+			c, err := NewWithOptions(Options{
+				Shards: 512,
+				Hasher: hc.make(),
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+			for _, k := range keys {
+				if err := c.Set(k, val, time.Hour); err != nil {
+					b.Fatal(err)
+				}
+			}
+			var nextWorker uint64
+			b.ReportAllocs()
+			b.ResetTimer()
+			b.RunParallel(func(pb *testing.PB) {
+				workerID := atomic.AddUint64(&nextWorker, 1) - 1
+				i := int(workerID*997) % len(keys)
+				for pb.Next() {
+					if _, err := c.Get(keys[i%len(keys)]); err != nil {
+						b.Fatal(err)
+					}
+					i++
+				}
+			})
+		})
+	}
 }

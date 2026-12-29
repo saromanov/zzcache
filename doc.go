@@ -1,7 +1,8 @@
 // Package zzcache provides a sharded in-memory key/value cache
 // with per-entry TTL and pluggable stores.
 //
-// Entries are distributed across shards by a CRC32 hash of the key;
+// Entries are distributed across shards by a hash of the key (CRC32 by
+// default, or a faster stdlib-backed MapHash / custom Hasher via Options);
 // each shard has its own lock, so operations on different keys do not
 // contend. The store behind each shard is pluggable: the default is a
 // Go map, "radix" switches to a radix tree (useful for prefix-shaped
@@ -22,14 +23,16 @@
 //	}
 //
 // A zero duration passed to Set means the entry never expires.
-// Use NewWithOptions to bound total entries with per-shard LRU eviction
-// (MaxEntries: 0 disables capacity-based eviction; EvictionDefault selects
-// EvictionLRU when MaxEntries > 0):
+// Use NewWithOptions to configure bounded per-shard LRU eviction or a
+// custom Hasher (MaxEntries: 0 disables capacity-based eviction;
+// EvictionDefault selects EvictionLRU when MaxEntries > 0; Hasher nil
+// selects CRC32):
 //
 //	c, err := zzcache.NewWithOptions(zzcache.Options{
 //		Shards:         64,
 //		MaxEntries:     1024,
 //		EvictionPolicy: zzcache.EvictionLRU,
+//		Hasher:         zzcache.NewMapHash(),
 //	})
 //
 // Expired entries are evicted on read; a background janitor can evict

@@ -39,7 +39,8 @@ func New(size uint32, storeType string) (*Cache, error) {
 // NewWithOptions creates a Cache configured with opts.
 // MaxEntries: 0 disables capacity-based eviction. When MaxEntries is greater
 // than zero, entries are bounded across shards using opts.EvictionPolicy
-// (EvictionDefault selects EvictionLRU).
+// (EvictionDefault selects EvictionLRU). When opts.Hasher is nil, CRC32 is
+// used by default.
 func NewWithOptions(opts Options) (*Cache, error) {
 	if opts.Shards == 0 {
 		return nil, ErrNoShards
@@ -56,6 +57,11 @@ func NewWithOptions(opts Options) (*Cache, error) {
 	storeFunc := NewMap
 	if opts.StoreType == "radix" {
 		storeFunc = NewRadix
+	}
+
+	hasher := opts.Hasher
+	if hasher == nil {
+		hasher = new(CRC32)
 	}
 
 	shardCount := opts.Shards
@@ -79,7 +85,7 @@ func NewWithOptions(opts Options) (*Cache, error) {
 	}
 
 	return &Cache{
-		hash:   new(CRC32),
+		hash:   hasher,
 		shards: shards,
 		size:   shardCount,
 	}, nil

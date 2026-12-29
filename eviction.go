@@ -26,6 +26,9 @@ type Options struct {
 	// EvictionDefault (the zero value) selects EvictionLRU.
 	// Capacity-based eviction is disabled when MaxEntries is 0 regardless of policy.
 	EvictionPolicy EvictionPolicy
+	// Hasher selects the hash function used to map keys to shards.
+	// When nil, CRC32 is used by default.
+	Hasher Hasher
 }
 
 type lruNode struct {

@@ -7,13 +7,16 @@
 
 A sharded in-memory key/value cache for Go with per-entry TTL and pluggable stores.
 
-Keys are distributed across shards by a CRC32 hash; each shard owns its own lock
-and store instance, so operations on different keys do not contend. Expired
-entries are evicted on read and optionally by a background janitor.
+Keys are distributed across shards by a hash of the key (`CRC32` by default, or
+a faster `hash/maphash`-backed `MapHash` / custom `Hasher` via `Options`); each
+shard owns its own lock and store instance, so operations on different keys do
+not contend. Expired entries are evicted on read and optionally by a background
+janitor.
 
 ## Features
 
 - Sharded: per-shard locks and per-shard store instances
+- Pluggable shard hashers: `CRC32` (default), `MapHash` (stdlib `hash/maphash`), or custom via the `Hasher` interface
 - Per-entry TTL, zero duration means no expiration
 - Optional bounded capacity (`MaxEntries`) with per-shard LRU eviction
 - Expired entry eviction on read + optional background janitor
@@ -95,6 +98,26 @@ if err != nil {
 }
 ```
 
+### Hasher
+
+`CRC32` is used by default for compatibility. To use a faster, zero-dependency
+stdlib `hash/maphash` hasher (with a random per-instance seed that resists
+predictable shard collisions), pass `NewMapHash()` or any custom `Hasher` via
+`Options.Hasher`:
+
+```go
+c, err := zzcache.NewWithOptions(zzcache.Options{
+	Shards: 512,
+	Hasher: zzcache.NewMapHash(),
+})
+if err != nil {
+	panic(err)
+}
+```
+
+Compare `CRC32` and `MapHash` directly with
+`go test -run '^$' -bench 'BenchmarkHasher' -benchmem`.
+
 ### Typed values
 
 Wrap an existing cache with `NewTyped`. Pass `nil` for JSON or supply a
@@ -125,7 +148,7 @@ error. Compare JSON with pre-encoded bytes using
 | Method | Description |
 | --- | --- |
 | `New(size uint32, storeType string) (*Cache, error)` | Create a cache with `size` shards; store type `""` (map) or `"radix"` |
-| `NewWithOptions(opts Options) (*Cache, error)` | Create a cache with optional `MaxEntries` (`0` disables eviction) and `EvictionPolicy` (`EvictionDefault` selects `EvictionLRU`) |
+| `NewWithOptions(opts Options) (*Cache, error)` | Create a cache with optional `MaxEntries` (`0` disables eviction), `EvictionPolicy` (`EvictionDefault` selects `EvictionLRU`), and `Hasher` (`nil` selects `CRC32`) |
 | `Set(key, value []byte, d time.Duration) error` | Insert an entry; `d == 0` means no expiration |
 | `Get(key []byte) ([]byte, error)` | Fetch an entry; `ErrNotFound` / `ErrExpired` |
 | `Delete(key []byte) error` | Remove an entry; deleting a missing key is not an error |
