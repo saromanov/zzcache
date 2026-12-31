@@ -79,6 +79,22 @@ func (c *Cache) Flush() {
 	}
 }
 
+// DeletePrefix removes stored entries whose keys start with prefix and returns
+// the number successfully deleted. An empty prefix matches every key. Expired
+// entries are included. Each shard is processed separately, so concurrent
+// operations may observe a partially completed deletion. Stores without Range
+// are skipped; stores without RangePrefix require a full scan.
+func (c *Cache) DeletePrefix(prefix []byte) int {
+	if c == nil {
+		return 0
+	}
+	n := 0
+	for _, s := range c.shards {
+		n += s.deletePrefix(string(prefix))
+	}
+	return n
+}
+
 // Stats returns the accumulated hits, misses, and capacity evictions.
 func (c *Cache) Stats() Stats {
 	if c == nil {
@@ -193,6 +209,42 @@ func (s *shard) flush() {
 	if s.lru != nil {
 		s.lru.clear()
 	}
+}
+
+func (s *shard) deletePrefix(prefix string) int {
+	rs, ok := s.store.(RangingStore)
+	if !ok {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var keys []string
+	collect := func(key string, _ []byte) bool {
+		keys = append(keys, key)
+		return true
+	}
+	if prefix == "" {
+		rs.Range(collect)
+	} else if ps, ok := rs.(PrefixingStore); ok {
+		ps.RangePrefix(prefix, collect)
+	} else {
+		rs.Range(func(key string, value []byte) bool {
+			if strings.HasPrefix(key, prefix) {
+				return collect(key, value)
+			}
+			return true
+		})
+	}
+	removed := 0
+	for _, key := range keys {
+		if s.store.Delete(key) == nil {
+			if s.lru != nil {
+				s.lru.remove(key)
+			}
+			removed++
+		}
+	}
+	return removed
 }
 
 func (s *shard) cleanupExpired() int {
