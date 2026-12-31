@@ -64,6 +64,7 @@ func (m *Map) Range(fn func(key string, value []byte) bool) {
 }
 
 type Radix struct {
+	mu   sync.RWMutex
 	tree *radix.Tree
 }
 
@@ -74,6 +75,8 @@ func NewRadix() Store {
 }
 
 func (r *Radix) Get(key string) ([]byte, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	res, ok := r.tree.Get(key)
 	if !ok {
 		return nil, ErrNotFound
@@ -82,11 +85,15 @@ func (r *Radix) Get(key string) ([]byte, error) {
 }
 
 func (r *Radix) Set(key string, value []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.tree.Insert(key, value)
 	return nil
 }
 
 func (r *Radix) Delete(key string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	// Deleting a missing key is not an error.
 	r.tree.Delete(key)
 	return nil
@@ -100,6 +107,8 @@ func (r *Radix) Range(fn func(key string, value []byte) bool) {
 
 // RangePrefix is like Range but visits only keys starting with prefix.
 func (r *Radix) RangePrefix(prefix string, fn func(key string, value []byte) bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	r.tree.WalkPrefix(prefix, func(k string, v interface{}) bool {
 		// go-radix stops when the callback returns true.
 		return !fn(k, v.([]byte))

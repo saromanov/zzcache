@@ -22,7 +22,7 @@ janitor.
 - Expired entry eviction on read + optional background janitor
 - Pluggable stores: default Go map, `radix` (prefix-friendly tree), custom via the `Store` interface
 - Sentinel errors (`ErrNotFound`, `ErrExpired`, ...) for `errors.Is`
-- `Count`, `Keys`, `KeysPrefix`, `Flush`, `Stats` (hits/misses/evictions), `Expirations`
+- `Count`, `Keys`, `KeysPrefix`, `DeletePrefix`, `Flush`, `Stats` (hits/misses/evictions), `Expirations`
 - Race-detector clean; no external runtime dependencies except `go-radix`
 
 ## Installation
@@ -155,6 +155,7 @@ error. Compare JSON with pre-encoded bytes using
 | `Count() int` | Number of stored entries |
 | `Keys() [][]byte` | Stored keys (order not defined) |
 | `KeysPrefix(prefix []byte) [][]byte` | Stored keys starting with a byte prefix, in any order |
+| `DeletePrefix(prefix []byte) int` | Remove matching entries and return the number deleted |
 | `Flush()` | Remove all entries |
 | `Stats() Stats` | Accumulated `Hits` / `Misses` / `Evictions` |
 | `Expirations() uint64` | Entries removed by reads or background cleanup because their TTL elapsed, excluding capacity evictions and manual deletions |
@@ -165,7 +166,10 @@ Values are copied on `Set` and on `Get`: mutating a slice after `Set` or after
 
 `c.KeysPrefix([]byte("user:"))` walks the matching subtree in each radix shard.
 The map store scans all entries. An empty prefix matches all keys. Both `Keys`
-and `KeysPrefix` include expired entries until they are evicted.
+and `KeysPrefix` include expired entries until they are evicted. `DeletePrefix`
+removes matching entries, including expired ones; an empty prefix removes all
+entries. It processes each shard separately, so it is not atomic across shards.
+Radix uses prefix traversal and map stores scan all entries.
 
 Keys are limited to 64 KB. Custom stores can implement `PrefixingStore` to avoid
 scanning all entries with `Range`. Without `Range`, `Count`/`Keys`/`KeysPrefix`/`Flush`

@@ -160,3 +160,43 @@ func TestAPIOnNilCache(t *testing.T) {
 		stop()
 	})
 }
+
+func TestDeletePrefix(t *testing.T) {
+	for _, storeType := range []string{"", "radix"} {
+		for _, capacity := range []int{0, 10} {
+			t.Run(storeType+"/capacity="+itoa(capacity), func(t *testing.T) {
+				c, err := NewWithOptions(Options{Shards: 1, StoreType: storeType, MaxEntries: capacity})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, key := range []string{"user:1", "user:2", "other"} {
+					if err := c.Set([]byte(key), []byte("v"), 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := c.DeletePrefix([]byte("user:")); got != 2 {
+					t.Fatalf("deleted %d, want 2", got)
+				}
+				if _, err := c.Get([]byte("other")); err != nil {
+					t.Fatal(err)
+				}
+				if got := c.DeletePrefix([]byte("missing")); got != 0 {
+					t.Fatalf("deleted %d, want 0", got)
+				}
+				if err := c.Set([]byte("user:1"), []byte("new"), 0); err != nil {
+					t.Fatal(err)
+				}
+				if got := c.DeletePrefix(nil); got != 2 {
+					t.Fatalf("deleted %d, want 2", got)
+				}
+				if got := c.Count(); got != 0 {
+					t.Fatalf("count %d, want 0", got)
+				}
+			})
+		}
+	}
+	var c *Cache
+	if c.DeletePrefix(nil) != 0 {
+		t.Fatal("nil cache deleted entries")
+	}
+}
