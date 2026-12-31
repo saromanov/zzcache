@@ -4,7 +4,7 @@ Thank you for considering a contribution.
 
 ## Development
 
-- Go 1.21 or newer.
+- Go 1.27 or newer.
 - Run tests with the race detector: `go test -race -count=1 ./...`
 - Run the linter: `golangci-lint run` (config in `.golangci.yml`).
 - Format code with `gofmt`/`goimports` before committing.
